@@ -1,0 +1,17 @@
+[
+  {
+    "id": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "title": "2024年秋季团建活动",
+    "description": "一年一度的秋季团建，户外拓展+烧烤晚宴",
+    "maxParticipants": 30,
+    "registrationStartTime": "2024-01-01T00:00:00",
+    "registrationEndTime": "2030-12-31T23:59:59",
+    "fee": 299,
+    "feeType": "paid",
+    "location": "青山度假村",
+    "activityDate": "2024-10-15",
+    "groupCount": 4,
+    "createdAt": "2026-06-13T18:45:36.014Z",
+    "updatedAt": "2026-06-13T18:45:36.014Z"
+  }
+]

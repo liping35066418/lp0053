@@ -1,0 +1,12 @@
+{
+  "name": "activity-management-frontend",
+  "version": "1.0.0",
+  "description": "线下团建活动报名管理平台 - 前端页面",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
