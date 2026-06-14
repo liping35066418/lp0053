@@ -20,13 +20,18 @@ async function loadActivities() {
       const progress = activity.maxParticipants > 0 
         ? Math.min((activity.registeredCount / activity.maxParticipants) * 100, 100) 
         : 0;
-      const isDisabled = activity.status !== 'open';
+      const isWaitlistMode = activity.status === 'full';
+      const isDisabled = activity.status === 'closed' || activity.status === 'upcoming';
+      
+      const countDisplay = activity.waitlistCount > 0 
+        ? `${activity.registeredCount}/${activity.maxParticipants}人 · 候补 ${activity.waitlistCount} 人`
+        : `${activity.registeredCount}/${activity.maxParticipants}人`;
       
       return `
         <div class="activity-card">
           <div class="activity-card-header">
             <h3>${escapeHtml(activity.title)}</h3>
-            <span class="status-badge ${getStatusClass(activity.status)}">${getStatusText(activity.status)}</span>
+            <span class="status-badge ${getStatusClass(activity.status)}">${getStatusText(activity.status, activity.waitlistCount)}</span>
           </div>
           <div class="activity-card-body">
             <div class="activity-info">
@@ -51,7 +56,7 @@ async function loadActivities() {
             <div style="margin-bottom: 12px;">
               <div style="display: flex; justify-content: space-between; font-size: 13px; color: #666; margin-bottom: 6px;">
                 <span>报名进度</span>
-                <span>${activity.registeredCount}/${activity.maxParticipants}人</span>
+                <span>${countDisplay}</span>
               </div>
               <div class="progress-bar">
                 <div class="progress-fill" style="width: ${progress}%"></div>
@@ -60,10 +65,10 @@ async function loadActivities() {
             
             ${activity.description ? `<p style="font-size: 13px; color: #666; margin-bottom: 16px;">${escapeHtml(activity.description)}</p>` : ''}
             
-            <button class="btn btn-primary" 
+            <button class="btn ${isWaitlistMode ? 'btn-waitlist' : 'btn-primary'}" 
                     ${isDisabled ? 'disabled' : ''} 
-                    onclick="openRegisterModal('${activity.id}')">
-              ${isDisabled ? getButtonText(activity.status) : '立即报名'}
+                    onclick="openRegisterModal('${activity.id}', ${isWaitlistMode})">
+              ${isDisabled ? getButtonText(activity.status) : (isWaitlistMode ? '加入候补' : '立即报名')}
             </button>
           </div>
         </div>
@@ -79,6 +84,8 @@ async function loadActivities() {
   }
 }
 
+let isWaitlistMode = false;
+
 function getButtonText(status) {
   const map = {
     closed: '报名已结束',
@@ -88,14 +95,17 @@ function getButtonText(status) {
   return map[status] || '立即报名';
 }
 
-function openRegisterModal(activityId) {
+function openRegisterModal(activityId, waitlistMode = false) {
   currentActivityId = activityId;
+  isWaitlistMode = waitlistMode;
   document.getElementById('registerModal').classList.add('active');
   document.getElementById('registerForm').reset();
   document.getElementById('alertBox').style.display = 'none';
   
   api.getActivity(activityId).then(activity => {
-    document.getElementById('modalActivityTitle').textContent = `${activity.title} - 报名`;
+    const actionText = waitlistMode ? '加入候补' : '报名';
+    document.getElementById('modalActivityTitle').textContent = `${activity.title} - ${actionText}`;
+    document.getElementById('submitBtn').textContent = waitlistMode ? '提交候补' : '提交报名';
   });
 }
 
@@ -116,13 +126,17 @@ async function submitRegistration() {
     
     if (result.ok) {
       alertBox.className = 'alert alert-success';
-      alertBox.textContent = '🎉 报名成功！';
+      if (result.data.isWaitlist) {
+        alertBox.textContent = `🎉 已加入候补队列！当前排在候补第 ${result.data.waitlistPosition} 位，如有空缺将自动递补`;
+      } else {
+        alertBox.textContent = '🎉 报名成功！';
+      }
       alertBox.style.display = 'block';
       
       setTimeout(() => {
         closeModal();
         loadActivities();
-      }, 1500);
+      }, 2500);
     } else {
       alertBox.className = 'alert alert-error';
       alertBox.textContent = '❌ ' + result.data.error;

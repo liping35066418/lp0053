@@ -18,6 +18,7 @@ async function loadStats() {
     document.getElementById('statRegistrations').textContent = stats.totalRegistrations;
     document.getElementById('statCheckedIn').textContent = stats.totalCheckedIn;
     document.getElementById('statCancelled').textContent = stats.totalCancelled;
+    document.getElementById('statWaitlist').textContent = stats.totalWaitlist;
   } catch (err) {
     console.error('加载统计数据失败', err);
   }
@@ -35,15 +36,19 @@ async function loadActivities() {
       return;
     }
     
-    tbody.innerHTML = activities.map(activity => `
+    tbody.innerHTML = activities.map(activity => {
+      const countDisplay = activity.waitlistCount > 0 
+        ? `${activity.registeredCount}/${activity.maxParticipants} · 候补 ${activity.waitlistCount} 人`
+        : `${activity.registeredCount}/${activity.maxParticipants}`;
+      return `
       <tr>
         <td><strong>${escapeHtml(activity.title)}</strong></td>
         <td style="font-size: 13px; color: #666;">
           ${formatDateTime(activity.registrationStartTime)}<br>
           ~ ${formatDateTime(activity.registrationEndTime)}
         </td>
-        <td>${activity.registeredCount}/${activity.maxParticipants}</td>
-        <td><span class="status-badge ${getStatusClass(activity.status)}">${getStatusText(activity.status)}</span></td>
+        <td>${countDisplay}</td>
+        <td><span class="status-badge ${getStatusClass(activity.status)}">${getStatusText(activity.status, activity.waitlistCount)}</span></td>
         <td>${activity.feeType === 'paid' ? `¥${activity.fee}` : '免费'}</td>
         <td>
           <div class="action-buttons">
@@ -53,7 +58,7 @@ async function loadActivities() {
           </div>
         </td>
       </tr>
-    `).join('');
+    `}).join('');
   } catch (err) {
     tbody.innerHTML = '<tr><td colspan="6" class="empty-state">加载失败</td></tr>';
   }
@@ -196,12 +201,20 @@ async function viewRegistrations(activityId) {
 
 document.getElementById('activitySelect')?.addEventListener('change', loadRegistrations);
 
+function getWaitlistPosition(registrationId, allRegistrations) {
+  const waitlist = allRegistrations
+    .filter(r => r.status !== 'cancelled' && r.type === 'waitlist')
+    .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
+  const index = waitlist.findIndex(r => r.id === registrationId);
+  return index >= 0 ? index + 1 : null;
+}
+
 async function loadRegistrations() {
   const activityId = document.getElementById('activitySelect').value;
   const tbody = document.getElementById('registrationTableBody');
   
   if (!activityId) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">请先选择活动</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-state">请先选择活动</td></tr>';
     return;
   }
   
@@ -215,33 +228,68 @@ async function loadRegistrations() {
     groupsData.groups.forEach(g => groupIdToName[g.id] = g.name);
     
     const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
+    const officialRegistrations = activeRegistrations.filter(r => r.type !== 'waitlist');
+    const waitlistRegistrations = activeRegistrations
+      .filter(r => r.type === 'waitlist')
+      .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
     
     if (activeRegistrations.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">暂无报名记录</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-state">暂无报名记录</td></tr>';
       return;
     }
     
-    tbody.innerHTML = activeRegistrations.map(reg => {
-      const groupName = reg.groupId && groupIdToName[reg.groupId] ? groupIdToName[reg.groupId] : '未分组';
-      return `
-        <tr>
-          <td>${escapeHtml(reg.name)}</td>
-          <td>${reg.phone}</td>
-          <td>${escapeHtml(reg.department || '-')}</td>
-          <td>${escapeHtml(groupName)}${reg.groupLocked ? ' 🔒' : ''}</td>
-          <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
-          <td style="font-size: 12px; color: #999;">${formatDateTime(reg.createdAt)}</td>
-          <td>
-            <div class="action-buttons">
-              <button class="btn btn-sm btn-secondary" onclick="editRegistration('${reg.id}')">编辑</button>
-              <button class="btn btn-sm btn-danger" onclick="cancelRegistration('${reg.id}')">取消</button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    let html = '';
+    
+    if (officialRegistrations.length > 0) {
+      html += `<tr><td colspan="8" style="background: #f8f9fa; font-weight: 600; color: #333; padding: 8px 12px;">正式报名 (${officialRegistrations.length}人)</td></tr>`;
+      html += officialRegistrations.map(reg => {
+        const groupName = reg.groupId && groupIdToName[reg.groupId] ? groupIdToName[reg.groupId] : '未分组';
+        return `
+          <tr>
+            <td>${escapeHtml(reg.name)}<span class="official-badge">正式</span></td>
+            <td>${reg.phone}</td>
+            <td>${escapeHtml(reg.department || '-')}</td>
+            <td>${escapeHtml(groupName)}${reg.groupLocked ? ' 🔒' : ''}</td>
+            <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
+            <td style="font-size: 12px; color: #999;">${formatDateTime(reg.createdAt)}</td>
+            <td>-</td>
+            <td>
+              <div class="action-buttons">
+                <button class="btn btn-sm btn-secondary" onclick="editRegistration('${reg.id}')">编辑</button>
+                <button class="btn btn-sm btn-danger" onclick="cancelRegistration('${reg.id}')">取消</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+    
+    if (waitlistRegistrations.length > 0) {
+      html += `<tr><td colspan="8" style="background: #fff8e1; font-weight: 600; color: #f57c00; padding: 8px 12px;">候补队列 (${waitlistRegistrations.length}人)</td></tr>`;
+      html += waitlistRegistrations.map((reg, idx) => {
+        return `
+          <tr class="waitlist-row">
+            <td>${escapeHtml(reg.name)}<span class="waitlist-badge">候补第${idx + 1}位</span></td>
+            <td>${reg.phone}</td>
+            <td>${escapeHtml(reg.department || '-')}</td>
+            <td>-</td>
+            <td><span class="status-badge status-full">待转正</span></td>
+            <td style="font-size: 12px; color: #999;">${formatDateTime(reg.createdAt)}</td>
+            <td style="font-size: 12px; color: #999;">${formatDateTime(reg.waitlistJoinedAt)}</td>
+            <td>
+              <div class="action-buttons">
+                <button class="btn btn-sm btn-secondary" onclick="editRegistration('${reg.id}')">编辑</button>
+                <button class="btn btn-sm btn-danger" onclick="cancelRegistration('${reg.id}')">取消</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+    
+    tbody.innerHTML = html;
   } catch (err) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">加载失败</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-state">加载失败</td></tr>';
   }
 }
 
@@ -321,9 +369,14 @@ async function cancelRegistration(id) {
   try {
     const result = await api.cancelRegistration(id);
     if (result.ok) {
+      if (result.data.promotedCount > 0) {
+        alert(result.data.message);
+      }
       loadRegistrations();
       loadActivities();
       loadStats();
+      loadCheckinList();
+      loadGroups();
     } else {
       alert('取消失败: ' + result.data.error);
     }
@@ -364,16 +417,26 @@ async function loadCheckinList() {
     groupsData.groups.forEach(g => groupIdToName[g.id] = g.name);
     
     const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
-    const checkedInCount = activeRegistrations.filter(r => r.checkedIn).length;
+    const officialRegistrations = activeRegistrations.filter(r => r.type !== 'waitlist');
+    const checkedInCount = officialRegistrations.filter(r => r.checkedIn).length;
+    const waitlistCount = activeRegistrations.filter(r => r.type === 'waitlist').length;
     
-    statsEl.textContent = `已签到: ${checkedInCount}/${activeRegistrations.length}人`;
+    let statsText = `已签到: ${checkedInCount}/${officialRegistrations.length}人`;
+    if (waitlistCount > 0) {
+      statsText += ` (候补 ${waitlistCount} 人)`;
+    }
+    statsEl.textContent = statsText;
     
-    if (activeRegistrations.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">暂无报名记录</td></tr>';
+    if (officialRegistrations.length === 0) {
+      let html = '<tr><td colspan="7" class="empty-state">暂无正式报名记录</td></tr>';
+      if (waitlistCount > 0) {
+        html += `<tr><td colspan="7" style="padding: 12px; background: #fff8e1; color: #f57c00; text-align: center;">当前有 ${waitlistCount} 人在候补队列中，转正后可签到</td></tr>`;
+      }
+      tbody.innerHTML = html;
       return;
     }
     
-    tbody.innerHTML = activeRegistrations.map(reg => {
+    tbody.innerHTML = officialRegistrations.map(reg => {
       const groupName = reg.groupId && groupIdToName[reg.groupId] ? groupIdToName[reg.groupId] : '未分组';
       return `
         <tr>
@@ -392,6 +455,10 @@ async function loadCheckinList() {
         </tr>
       `;
     }).join('');
+    
+    if (waitlistCount > 0) {
+      tbody.innerHTML += `<tr><td colspan="7" style="padding: 12px; background: #fff8e1; color: #f57c00; text-align: center;">另有 ${waitlistCount} 人在候补队列中</td></tr>`;
+    }
   } catch (err) {
     tbody.innerHTML = '<tr><td colspan="7" class="empty-state">加载失败</td></tr>';
   }
@@ -450,7 +517,10 @@ async function loadGroups() {
   }
   
   try {
-    const data = await api.getGroups(activityId);
+    const [data, registrations] = await Promise.all([
+      api.getGroups(activityId),
+      api.getRegistrations(activityId)
+    ]);
     currentGroupsData = data;
     
     currentGroupIdToName = {};
@@ -482,6 +552,30 @@ async function loadGroups() {
           isUngrouped: false
         });
       });
+    }
+    
+    const waitlist = registrations
+      .filter(r => r.status !== 'cancelled' && r.type === 'waitlist')
+      .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
+    
+    if (waitlist.length > 0) {
+      html += `
+        <div class="waitlist-section">
+          <div class="waitlist-section-title">
+            候补队列 (${waitlist.length}人)
+          </div>
+          <div class="registrant-list">
+            ${waitlist.map((reg, idx) => `
+              <label class="registrant-tag waitlist" title="${reg.phone}${reg.department ? ' (' + escapeHtml(reg.department) + ')' : ''}">
+                <span>🏃 ${escapeHtml(reg.name)} <small style="color: #f57c00;">(候补第${idx + 1}位)</small></span>
+                <div class="tag-actions">
+                  <button type="button" class="tag-action-btn" onclick="event.stopPropagation(); cancelRegistration('${reg.id}')" title="取消候补">❌</button>
+                </div>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+      `;
     }
     
     container.innerHTML = html;

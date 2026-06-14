@@ -30,6 +30,10 @@
         <div class="number" id="statCancelled">0</div>
         <div class="label">取消报名</div>
       </div>
+      <div class="stat-card" style="background: linear-gradient(135deg, #fff3e0 0%, #ffe0b2 100%);">
+        <div class="number" id="statWaitlist" style="color: #f57c00;">0</div>
+        <div class="label" style="color: #e65100;">候补总人数</div>
+      </div>
     </div>
 
     <div class="tabs">
@@ -79,11 +83,12 @@
               <th>分组</th>
               <th>状态</th>
               <th>报名时间</th>
+              <th>候补时间</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody id="registrationTableBody">
-            <tr><td colspan="7" class="loading">请先选择活动</td></tr>
+            <tr><td colspan="8" class="loading">请先选择活动</td></tr>
           </tbody>
         </table>
       </div>

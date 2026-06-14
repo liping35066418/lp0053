@@ -15,10 +15,42 @@ const ACTIVITIES_FILE = path.join(DATA_DIR, 'activities.json');
 const REGISTRATIONS_FILE = path.join(DATA_DIR, 'registrations.json');
 const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
 
+function migrateRegistrations(data) {
+  let changed = false;
+  const migrated = data.map(reg => {
+    if (!reg.type) {
+      changed = true;
+      return {
+        ...reg,
+        type: 'official',
+        waitlistJoinedAt: null,
+        promotedAt: null,
+        groupLocked: reg.groupLocked || false
+      };
+    }
+    if (reg.groupLocked === undefined) {
+      changed = true;
+      return {
+        ...reg,
+        groupLocked: false
+      };
+    }
+    return reg;
+  });
+  if (changed) {
+    writeJsonFile(REGISTRATIONS_FILE, migrated);
+  }
+  return migrated;
+}
+
 function readJsonFile(filePath) {
   try {
     const data = fs.readFileSync(filePath, 'utf8');
-    return JSON.parse(data);
+    const parsed = JSON.parse(data);
+    if (filePath === REGISTRATIONS_FILE) {
+      return migrateRegistrations(parsed);
+    }
+    return parsed;
   } catch (err) {
     return [];
   }
@@ -37,13 +69,22 @@ function getActivityStatus(activity) {
   const startTime = new Date(activity.registrationStartTime);
   const endTime = new Date(activity.registrationEndTime);
   const registrations = getRegistrationsByActivity(activity.id);
-  const registeredCount = registrations.filter(r => r.status !== 'cancelled').length;
-  const isFull = registeredCount >= activity.maxParticipants;
+  const officialCount = registrations.filter(r => r.status !== 'cancelled' && r.type !== 'waitlist').length;
+  const isFull = officialCount >= activity.maxParticipants;
 
   if (now < startTime) return 'upcoming';
   if (now > endTime) return 'closed';
   if (isFull) return 'full';
   return 'open';
+}
+
+function getWaitlistPosition(registrationId, activityId) {
+  const registrations = getRegistrationsByActivity(activityId);
+  const waitlist = registrations
+    .filter(r => r.status !== 'cancelled' && r.type === 'waitlist')
+    .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
+  const index = waitlist.findIndex(r => r.id === registrationId);
+  return index >= 0 ? index + 1 : null;
 }
 
 function getRegistrationsByActivity(activityId) {
@@ -123,11 +164,17 @@ function migrateGroupData(activityId) {
 
 app.get('/api/activities', (req, res) => {
   const activities = readJsonFile(ACTIVITIES_FILE);
-  const activitiesWithStatus = activities.map(activity => ({
-    ...activity,
-    status: getActivityStatus(activity),
-    registeredCount: getRegistrationsByActivity(activity.id).filter(r => r.status !== 'cancelled').length
-  }));
+  const activitiesWithStatus = activities.map(activity => {
+    const regs = getRegistrationsByActivity(activity.id);
+    const officialCount = regs.filter(r => r.status !== 'cancelled' && r.type !== 'waitlist').length;
+    const waitlistCount = regs.filter(r => r.status !== 'cancelled' && r.type === 'waitlist').length;
+    return {
+      ...activity,
+      status: getActivityStatus(activity),
+      registeredCount: officialCount,
+      waitlistCount
+    };
+  });
   res.json(activitiesWithStatus);
 });
 
@@ -138,10 +185,13 @@ app.get('/api/activities/:id', (req, res) => {
     return res.status(404).json({ error: '活动不存在' });
   }
   const registrations = getRegistrationsByActivity(activity.id);
+  const officialCount = registrations.filter(r => r.status !== 'cancelled' && r.type !== 'waitlist').length;
+  const waitlistCount = registrations.filter(r => r.status !== 'cancelled' && r.type === 'waitlist').length;
   res.json({
     ...activity,
     status: getActivityStatus(activity),
-    registeredCount: registrations.filter(r => r.status !== 'cancelled').length
+    registeredCount: officialCount,
+    waitlistCount
   });
 });
 
@@ -232,10 +282,7 @@ app.post('/api/activities/:id/register', (req, res) => {
 
   const registrations = readJsonFile(REGISTRATIONS_FILE);
   const activityRegistrations = registrations.filter(r => r.activityId === req.params.id && r.status !== 'cancelled');
-
-  if (activityRegistrations.length >= activity.maxParticipants) {
-    return res.status(400).json({ error: '名额已满' });
-  }
+  const officialCount = activityRegistrations.filter(r => r.type !== 'waitlist').length;
 
   const { name, phone, email, department, remark } = req.body;
   
@@ -248,8 +295,14 @@ app.post('/api/activities/:id/register', (req, res) => {
   );
   
   if (existingRegistration) {
+    if (existingRegistration.type === 'waitlist') {
+      return res.status(400).json({ error: '该手机号已在候补队列中' });
+    }
     return res.status(400).json({ error: '该手机号已报名此活动，请勿重复报名' });
   }
+
+  const isFull = officialCount >= activity.maxParticipants;
+  const isWaitlist = isFull;
 
   const newRegistration = {
     id: uuidv4(),
@@ -263,13 +316,29 @@ app.post('/api/activities/:id/register', (req, res) => {
     status: 'registered',
     checkedIn: false,
     checkedInAt: null,
+    type: isWaitlist ? 'waitlist' : 'official',
+    waitlistJoinedAt: isWaitlist ? getCurrentTime() : null,
+    promotedAt: null,
     createdAt: getCurrentTime(),
     updatedAt: getCurrentTime()
   };
 
   registrations.push(newRegistration);
   writeJsonFile(REGISTRATIONS_FILE, registrations);
-  res.status(201).json(newRegistration);
+
+  if (isWaitlist) {
+    const waitlistPosition = getWaitlistPosition(newRegistration.id, req.params.id);
+    return res.status(201).json({
+      ...newRegistration,
+      waitlistPosition,
+      isWaitlist: true
+    });
+  }
+
+  res.status(201).json({
+    ...newRegistration,
+    isWaitlist: false
+  });
 });
 
 app.get('/api/activities/:id/registrations', (req, res) => {
@@ -313,11 +382,56 @@ app.delete('/api/registrations/:id', (req, res) => {
     return res.status(404).json({ error: '报名记录不存在' });
   }
 
+  const cancelledReg = registrations[index];
+  const wasOfficial = cancelledReg.type !== 'waitlist';
+  const activityId = cancelledReg.activityId;
+
   registrations[index].status = 'cancelled';
   registrations[index].updatedAt = getCurrentTime();
-  
+
+  let promotedCount = 0;
+  const promotedNames = [];
+
+  if (wasOfficial) {
+    const activities = readJsonFile(ACTIVITIES_FILE);
+    const activity = activities.find(a => a.id === activityId);
+    const now = new Date();
+    const endTime = new Date(activity.registrationEndTime);
+
+    if (now <= endTime) {
+      const currentOfficialCount = registrations.filter(
+        r => r.activityId === activityId && r.status !== 'cancelled' && r.type !== 'waitlist'
+      ).length;
+      const availableSlots = activity.maxParticipants - currentOfficialCount;
+
+      if (availableSlots > 0) {
+        const waitlist = registrations
+          .filter(r => r.activityId === activityId && r.status !== 'cancelled' && r.type === 'waitlist')
+          .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
+
+        const toPromote = waitlist.slice(0, availableSlots);
+        toPromote.forEach(reg => {
+          const promoteIndex = registrations.findIndex(r => r.id === reg.id);
+          if (promoteIndex !== -1) {
+            registrations[promoteIndex].type = 'official';
+            registrations[promoteIndex].promotedAt = getCurrentTime();
+            registrations[promoteIndex].updatedAt = getCurrentTime();
+            promotedCount++;
+            promotedNames.push(reg.name);
+          }
+        });
+      }
+    }
+  }
+
   writeJsonFile(REGISTRATIONS_FILE, registrations);
-  res.json({ message: '已取消报名' });
+  res.json({ 
+    message: promotedCount > 0 
+      ? `已取消报名，候补人员 ${promotedNames.join('、')} 已自动递补转正` 
+      : '已取消报名',
+    promotedCount,
+    promotedNames
+  });
 });
 
 app.post('/api/registrations/:id/checkin', (req, res) => {
@@ -330,6 +444,10 @@ app.post('/api/registrations/:id/checkin', (req, res) => {
 
   if (registrations[index].status === 'cancelled') {
     return res.status(400).json({ error: '该报名已取消，无法签到' });
+  }
+
+  if (registrations[index].type === 'waitlist') {
+    return res.status(400).json({ error: '候补人员无法签到，请等待转正' });
   }
 
   registrations[index].checkedIn = true;
@@ -391,7 +509,7 @@ app.get('/api/activities/:id/groups', (req, res) => {
 
   const groups = getGroupsByActivity(req.params.id);
   const registrations = getRegistrationsByActivity(req.params.id);
-  const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
+  const activeRegistrations = registrations.filter(r => r.status !== 'cancelled' && r.type !== 'waitlist');
 
   const groupsWithMembers = groups.map(group => {
     const members = activeRegistrations.filter(r => r.groupId === group.id);
@@ -619,7 +737,7 @@ app.post('/api/activities/:id/auto-group', (req, res) => {
   const groupIds = groups.map(g => g.id);
   const registrations = readJsonFile(REGISTRATIONS_FILE);
   const activityRegistrations = registrations.filter(
-    r => r.activityId === req.params.id && r.status !== 'cancelled'
+    r => r.activityId === req.params.id && r.status !== 'cancelled' && r.type !== 'waitlist'
   );
 
   const lockedMembers = respectLocks 
@@ -769,28 +887,54 @@ app.get('/api/activities/:id/export', (req, res) => {
   const groupMap = {};
   groups.forEach(g => groupMap[g.id] = g.name);
 
-  const registrations = getRegistrationsByActivity(req.params.id).filter(r => r.status !== 'cancelled');
+  const allRegistrations = getRegistrationsByActivity(req.params.id).filter(r => r.status !== 'cancelled');
+  const officialRegistrations = allRegistrations.filter(r => r.type !== 'waitlist');
+  const waitlistRegistrations = allRegistrations.filter(r => r.type === 'waitlist')
+    .sort((a, b) => new Date(a.waitlistJoinedAt) - new Date(b.waitlistJoinedAt));
   
-  const headers = ['序号', '姓名', '手机号', '邮箱', '部门', '分组', '签到状态', '签到时间', '备注'];
-  const rows = registrations.map((r, i) => [
-    i + 1,
-    r.name,
-    r.phone,
-    r.email,
-    r.department,
-    r.groupId && groupMap[r.groupId] ? groupMap[r.groupId] : '未分组',
-    r.checkedIn ? '已签到' : '未签到',
-    r.checkedInAt || '',
-    r.remark
-  ]);
+  const headers = ['序号', '身份', '姓名', '手机号', '邮箱', '部门', '分组', '签到状态', '签到时间', '候补排名', '备注'];
+  
+  let rows = [];
+  officialRegistrations.forEach((r, i) => {
+    rows.push([
+      i + 1,
+      '正式',
+      r.name,
+      r.phone,
+      r.email,
+      r.department,
+      r.groupId && groupMap[r.groupId] ? groupMap[r.groupId] : '未分组',
+      r.checkedIn ? '已签到' : '未签到',
+      r.checkedInAt || '',
+      '',
+      r.remark
+    ]);
+  });
+  
+  waitlistRegistrations.forEach((r, i) => {
+    rows.push([
+      officialRegistrations.length + i + 1,
+      '候补',
+      r.name,
+      r.phone,
+      r.email,
+      r.department,
+      '-',
+      '-',
+      '-',
+      `第${i + 1}位`,
+      r.remark
+    ]);
+  });
 
   const csvContent = [headers, ...rows]
     .map(row => row.map(cell => `"${cell}"`).join(','))
     .join('\n');
 
   const bom = '\uFEFF';
+  const filename = encodeURIComponent(`${activity.title}_报名名单.csv`);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${activity.title}_报名名单.csv"`);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   res.send(bom + csvContent);
 });
 
@@ -800,9 +944,10 @@ app.get('/api/stats', (req, res) => {
   
   const stats = {
     totalActivities: activities.length,
-    totalRegistrations: registrations.filter(r => r.status !== 'cancelled').length,
-    totalCheckedIn: registrations.filter(r => r.checkedIn).length,
-    totalCancelled: registrations.filter(r => r.status === 'cancelled').length
+    totalRegistrations: registrations.filter(r => r.status !== 'cancelled' && r.type !== 'waitlist').length,
+    totalCheckedIn: registrations.filter(r => r.checkedIn && r.type !== 'waitlist').length,
+    totalCancelled: registrations.filter(r => r.status === 'cancelled').length,
+    totalWaitlist: registrations.filter(r => r.status !== 'cancelled' && r.type === 'waitlist').length
   };
   
   res.json(stats);

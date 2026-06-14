@@ -175,11 +175,11 @@ function formatDate(dateStr) {
   });
 }
 
-function getStatusText(status) {
+function getStatusText(status, waitlistCount = 0) {
   const map = {
     open: '报名中',
     closed: '已结束',
-    full: '名额已满',
+    full: waitlistCount > 0 ? `名额已满·候补${waitlistCount}人` : '名额已满',
     upcoming: '未开始'
   };
   return map[status] || status;
