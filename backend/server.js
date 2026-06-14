@@ -13,6 +13,7 @@ app.use(express.json());
 const DATA_DIR = path.join(__dirname, 'data');
 const ACTIVITIES_FILE = path.join(DATA_DIR, 'activities.json');
 const REGISTRATIONS_FILE = path.join(DATA_DIR, 'registrations.json');
+const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
 
 function readJsonFile(filePath) {
   try {
@@ -48,6 +49,76 @@ function getActivityStatus(activity) {
 function getRegistrationsByActivity(activityId) {
   const registrations = readJsonFile(REGISTRATIONS_FILE);
   return registrations.filter(r => r.activityId === activityId);
+}
+
+function getGroupsByActivity(activityId) {
+  const groups = readJsonFile(GROUPS_FILE);
+  return groups.filter(g => g.activityId === activityId).sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+function getGroupMembersCount(groupId) {
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  return registrations.filter(r => r.groupId === groupId && r.status !== 'cancelled').length;
+}
+
+function canAddToGroup(groupId, count = 1) {
+  const groups = readJsonFile(GROUPS_FILE);
+  const group = groups.find(g => g.id === groupId);
+  if (!group) return { allowed: false, reason: '分组不存在' };
+  if (!group.maxMembers || group.maxMembers === 0) return { allowed: true };
+  const currentCount = getGroupMembersCount(groupId);
+  if (currentCount + count > group.maxMembers) {
+    return { allowed: false, reason: `分组「${group.name}」人数已达上限 (${currentCount}/${group.maxMembers})` };
+  }
+  return { allowed: true };
+}
+
+function migrateGroupData(activityId) {
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  const groups = readJsonFile(GROUPS_FILE);
+  const activityRegistrations = registrations.filter(r => r.activityId === activityId && r.status !== 'cancelled');
+  
+  const existingGroups = groups.filter(g => g.activityId === activityId);
+  if (existingGroups.length > 0) return;
+  
+  const usedGroupNumbers = [...new Set(activityRegistrations.filter(r => r.groupNumber).map(r => r.groupNumber))].sort((a, b) => a - b);
+  
+  let changed = false;
+  usedGroupNumbers.forEach(num => {
+    const newGroup = {
+      id: uuidv4(),
+      activityId,
+      name: `第${num}组`,
+      maxMembers: 0,
+      sortOrder: num,
+      createdAt: getCurrentTime(),
+      updatedAt: getCurrentTime()
+    };
+    groups.push(newGroup);
+    
+    activityRegistrations.filter(r => r.groupNumber === num).forEach(reg => {
+      const idx = registrations.findIndex(r => r.id === reg.id);
+      if (idx !== -1) {
+        registrations[idx].groupId = newGroup.id;
+        registrations[idx].groupLocked = false;
+        delete registrations[idx].groupNumber;
+        changed = true;
+      }
+    });
+  });
+  
+  activityRegistrations.filter(r => !r.groupNumber).forEach(reg => {
+    const idx = registrations.findIndex(r => r.id === reg.id);
+    if (idx !== -1) {
+      registrations[idx].groupLocked = false;
+      changed = true;
+    }
+  });
+  
+  if (changed || usedGroupNumbers.length > 0) {
+    writeJsonFile(GROUPS_FILE, groups);
+    writeJsonFile(REGISTRATIONS_FILE, registrations);
+  }
 }
 
 app.get('/api/activities', (req, res) => {
@@ -285,6 +356,233 @@ app.post('/api/registrations/:id/checkout', (req, res) => {
   res.json(registrations[index]);
 });
 
+app.put('/api/registrations/:id/group', (req, res) => {
+  const { groupId } = req.body;
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  const index = registrations.findIndex(r => r.id === req.params.id);
+  
+  if (index === -1) {
+    return res.status(404).json({ error: '报名记录不存在' });
+  }
+
+  if (groupId) {
+    const check = canAddToGroup(groupId);
+    if (!check.allowed) {
+      return res.status(400).json({ error: check.reason });
+    }
+  }
+
+  registrations[index].groupId = groupId || null;
+  registrations[index].updatedAt = getCurrentTime();
+  
+  writeJsonFile(REGISTRATIONS_FILE, registrations);
+  res.json(registrations[index]);
+});
+
+app.get('/api/activities/:id/groups', (req, res) => {
+  const activities = readJsonFile(ACTIVITIES_FILE);
+  const activity = activities.find(a => a.id === req.params.id);
+  
+  if (!activity) {
+    return res.status(404).json({ error: '活动不存在' });
+  }
+
+  migrateGroupData(req.params.id);
+
+  const groups = getGroupsByActivity(req.params.id);
+  const registrations = getRegistrationsByActivity(req.params.id);
+  const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
+
+  const groupsWithMembers = groups.map(group => {
+    const members = activeRegistrations.filter(r => r.groupId === group.id);
+    return {
+      ...group,
+      memberCount: members.length,
+      members
+    };
+  });
+
+  const ungrouped = activeRegistrations.filter(r => !r.groupId);
+
+  res.json({
+    groups: groupsWithMembers,
+    ungrouped,
+    ungroupedCount: ungrouped.length
+  });
+});
+
+app.post('/api/activities/:id/groups', (req, res) => {
+  const activities = readJsonFile(ACTIVITIES_FILE);
+  const activity = activities.find(a => a.id === req.params.id);
+  
+  if (!activity) {
+    return res.status(404).json({ error: '活动不存在' });
+  }
+
+  const { name, maxMembers } = req.body;
+  
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: '组名不能为空' });
+  }
+
+  const groups = readJsonFile(GROUPS_FILE);
+  const activityGroups = groups.filter(g => g.activityId === req.params.id);
+  
+  const duplicateName = activityGroups.find(g => g.name === name.trim());
+  if (duplicateName) {
+    return res.status(400).json({ error: '组名已存在' });
+  }
+
+  const maxSortOrder = activityGroups.length > 0 
+    ? Math.max(...activityGroups.map(g => g.sortOrder)) 
+    : 0;
+
+  const newGroup = {
+    id: uuidv4(),
+    activityId: req.params.id,
+    name: name.trim(),
+    maxMembers: parseInt(maxMembers) || 0,
+    sortOrder: maxSortOrder + 1,
+    createdAt: getCurrentTime(),
+    updatedAt: getCurrentTime()
+  };
+
+  groups.push(newGroup);
+  writeJsonFile(GROUPS_FILE, groups);
+  res.status(201).json(newGroup);
+});
+
+app.put('/api/groups/:id', (req, res) => {
+  const groups = readJsonFile(GROUPS_FILE);
+  const index = groups.findIndex(g => g.id === req.params.id);
+  
+  if (index === -1) {
+    return res.status(404).json({ error: '分组不存在' });
+  }
+
+  const { name, maxMembers } = req.body;
+  
+  if (name && name.trim()) {
+    const duplicateName = groups.find(
+      g => g.id !== req.params.id && 
+           g.activityId === groups[index].activityId && 
+           g.name === name.trim()
+    );
+    if (duplicateName) {
+      return res.status(400).json({ error: '组名已存在' });
+    }
+    groups[index].name = name.trim();
+  }
+
+  if (maxMembers !== undefined) {
+    const newMax = parseInt(maxMembers) || 0;
+    if (newMax > 0) {
+      const currentCount = getGroupMembersCount(req.params.id);
+      if (currentCount > newMax) {
+        return res.status(400).json({ 
+          error: `当前组内已有 ${currentCount} 人，人数上限不能低于当前人数` 
+        });
+      }
+    }
+    groups[index].maxMembers = newMax;
+  }
+
+  groups[index].updatedAt = getCurrentTime();
+  writeJsonFile(GROUPS_FILE, groups);
+  res.json(groups[index]);
+});
+
+app.delete('/api/groups/:id', (req, res) => {
+  const groups = readJsonFile(GROUPS_FILE);
+  const groupIndex = groups.findIndex(g => g.id === req.params.id);
+  
+  if (groupIndex === -1) {
+    return res.status(404).json({ error: '分组不存在' });
+  }
+
+  const memberCount = getGroupMembersCount(req.params.id);
+  if (memberCount > 0) {
+    return res.status(400).json({ error: '只能删除空组，请先移出所有成员' });
+  }
+
+  const deletedGroup = groups[groupIndex];
+  groups.splice(groupIndex, 1);
+  writeJsonFile(GROUPS_FILE, groups);
+  res.json({ message: `已删除分组「${deletedGroup.name}」` });
+});
+
+app.put('/api/registrations/:id/move-group', (req, res) => {
+  const { targetGroupId } = req.body;
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  const index = registrations.findIndex(r => r.id === req.params.id);
+  
+  if (index === -1) {
+    return res.status(404).json({ error: '报名记录不存在' });
+  }
+
+  if (registrations[index].status === 'cancelled') {
+    return res.status(400).json({ error: '已取消报名的人员无法调整分组' });
+  }
+
+  if (targetGroupId) {
+    const check = canAddToGroup(targetGroupId);
+    if (!check.allowed) {
+      return res.status(400).json({ error: check.reason });
+    }
+  }
+
+  registrations[index].groupId = targetGroupId || null;
+  registrations[index].updatedAt = getCurrentTime();
+  
+  writeJsonFile(REGISTRATIONS_FILE, registrations);
+  res.json(registrations[index]);
+});
+
+app.put('/api/activities/:id/batch-move', (req, res) => {
+  const { registrationIds, targetGroupId } = req.body;
+  
+  if (!Array.isArray(registrationIds) || registrationIds.length === 0) {
+    return res.status(400).json({ error: '请选择要移动的人员' });
+  }
+
+  if (targetGroupId) {
+    const check = canAddToGroup(targetGroupId, registrationIds.length);
+    if (!check.allowed) {
+      return res.status(400).json({ error: check.reason });
+    }
+  }
+
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  let movedCount = 0;
+
+  registrationIds.forEach(regId => {
+    const index = registrations.findIndex(r => r.id === regId);
+    if (index !== -1 && registrations[index].status !== 'cancelled') {
+      registrations[index].groupId = targetGroupId || null;
+      registrations[index].updatedAt = getCurrentTime();
+      movedCount++;
+    }
+  });
+
+  writeJsonFile(REGISTRATIONS_FILE, registrations);
+  res.json({ message: `已移动 ${movedCount} 人`, movedCount });
+});
+
+app.put('/api/registrations/:id/toggle-lock', (req, res) => {
+  const registrations = readJsonFile(REGISTRATIONS_FILE);
+  const index = registrations.findIndex(r => r.id === req.params.id);
+  
+  if (index === -1) {
+    return res.status(404).json({ error: '报名记录不存在' });
+  }
+
+  registrations[index].groupLocked = !registrations[index].groupLocked;
+  registrations[index].updatedAt = getCurrentTime();
+  
+  writeJsonFile(REGISTRATIONS_FILE, registrations);
+  res.json(registrations[index]);
+});
+
 app.post('/api/activities/:id/auto-group', (req, res) => {
   const activities = readJsonFile(ACTIVITIES_FILE);
   const activity = activities.find(a => a.id === req.params.id);
@@ -293,45 +591,169 @@ app.post('/api/activities/:id/auto-group', (req, res) => {
     return res.status(404).json({ error: '活动不存在' });
   }
 
-  const { groupCount } = req.body;
-  const actualGroupCount = groupCount || activity.groupCount || 1;
+  migrateGroupData(req.params.id);
 
+  const { groupCount, scatterByDepartment = true, respectLocks = true } = req.body;
+  const actualGroupCount = groupCount || activity.groupCount || 4;
+
+  let groups = getGroupsByActivity(req.params.id);
+  const allGroups = readJsonFile(GROUPS_FILE);
+  
+  if (groups.length === 0) {
+    for (let i = 0; i < actualGroupCount; i++) {
+      const newGroup = {
+        id: uuidv4(),
+        activityId: req.params.id,
+        name: `第${i + 1}组`,
+        maxMembers: 0,
+        sortOrder: i + 1,
+        createdAt: getCurrentTime(),
+        updatedAt: getCurrentTime()
+      };
+      allGroups.push(newGroup);
+    }
+    writeJsonFile(GROUPS_FILE, allGroups);
+    groups = getGroupsByActivity(req.params.id);
+  }
+
+  const groupIds = groups.map(g => g.id);
   const registrations = readJsonFile(REGISTRATIONS_FILE);
   const activityRegistrations = registrations.filter(
     r => r.activityId === req.params.id && r.status !== 'cancelled'
   );
 
-  const shuffled = [...activityRegistrations].sort(() => Math.random() - 0.5);
+  const lockedMembers = respectLocks 
+    ? activityRegistrations.filter(r => r.groupLocked && r.groupId && groupIds.includes(r.groupId))
+    : [];
   
-  shuffled.forEach((reg, index) => {
-    const groupNumber = (index % actualGroupCount) + 1;
-    const regIndex = registrations.findIndex(r => r.id === reg.id);
-    if (regIndex !== -1) {
-      registrations[regIndex].groupNumber = groupNumber;
-      registrations[regIndex].updatedAt = getCurrentTime();
+  const lockedGroupCounts = {};
+  groupIds.forEach(gid => lockedGroupCounts[gid] = 0);
+  lockedMembers.forEach(m => {
+    if (lockedGroupCounts[m.groupId] !== undefined) {
+      lockedGroupCounts[m.groupId]++;
+    }
+  });
+
+  const unlockedMembers = activityRegistrations.filter(r => !r.groupLocked || !r.groupId || !groupIds.includes(r.groupId));
+  
+  const targetTotal = activityRegistrations.length;
+  const baseSize = Math.floor(targetTotal / groupIds.length);
+  const remainder = targetTotal % groupIds.length;
+  
+  const targetSizes = {};
+  groupIds.forEach((gid, idx) => {
+    targetSizes[gid] = baseSize + (idx < remainder ? 1 : 0);
+    const maxMembers = groups.find(g => g.id === gid)?.maxMembers || 0;
+    if (maxMembers > 0 && targetSizes[gid] > maxMembers) {
+      targetSizes[gid] = maxMembers;
+    }
+    if (targetSizes[gid] < lockedGroupCounts[gid]) {
+      targetSizes[gid] = lockedGroupCounts[gid];
+    }
+  });
+
+  let membersToDistribute = [...unlockedMembers];
+  
+  if (scatterByDepartment) {
+    const deptMap = {};
+    membersToDistribute.forEach(m => {
+      const dept = m.department || '未填写';
+      if (!deptMap[dept]) deptMap[dept] = [];
+      deptMap[dept].push(m);
+    });
+    
+    const depts = Object.keys(deptMap);
+    depts.forEach(dept => {
+      deptMap[dept].sort(() => Math.random() - 0.5);
+    });
+    
+    membersToDistribute = [];
+    let maxDeptSize = Math.max(...depts.map(d => deptMap[d].length));
+    
+    for (let i = 0; i < maxDeptSize; i++) {
+      depts.sort(() => Math.random() - 0.5);
+      depts.forEach(dept => {
+        if (deptMap[dept][i]) {
+          membersToDistribute.push(deptMap[dept][i]);
+        }
+      });
+    }
+  } else {
+    membersToDistribute.sort(() => Math.random() - 0.5);
+  }
+
+  const currentCounts = { ...lockedGroupCounts };
+  const availableSlots = {};
+  groupIds.forEach(gid => {
+    availableSlots[gid] = Math.max(0, targetSizes[gid] - currentCounts[gid]);
+  });
+
+  membersToDistribute.forEach(reg => {
+    let assigned = false;
+    
+    const availableGroups = groupIds.filter(gid => availableSlots[gid] > 0);
+    if (availableGroups.length === 0) {
+      const maxMembersGroups = groupIds.filter(gid => {
+        const maxM = groups.find(g => g.id === gid)?.maxMembers || 0;
+        return maxM === 0 || currentCounts[gid] < maxM;
+      });
+      if (maxMembersGroups.length > 0) {
+        availableGroups.push(...maxMembersGroups);
+      }
+    }
+    
+    if (availableGroups.length > 0) {
+      let targetGroupId;
+      if (scatterByDepartment && reg.department) {
+        const deptCounts = {};
+        availableGroups.forEach(gid => {
+          deptCounts[gid] = registrations.filter(
+            r => r.groupId === gid && 
+                 r.department === reg.department && 
+                 r.status !== 'cancelled'
+          ).length;
+        });
+        const minDeptCount = Math.min(...Object.values(deptCounts));
+        const candidates = availableGroups.filter(gid => deptCounts[gid] === minDeptCount);
+        targetGroupId = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        const minCount = Math.min(...availableGroups.map(gid => currentCounts[gid]));
+        const candidates = availableGroups.filter(gid => currentCounts[gid] === minCount);
+        targetGroupId = candidates[Math.floor(Math.random() * candidates.length)];
+      }
+      
+      const regIndex = registrations.findIndex(r => r.id === reg.id);
+      if (regIndex !== -1) {
+        registrations[regIndex].groupId = targetGroupId;
+        registrations[regIndex].updatedAt = getCurrentTime();
+        currentCounts[targetGroupId]++;
+        if (availableSlots[targetGroupId] > 0) {
+          availableSlots[targetGroupId]--;
+        }
+        assigned = true;
+      }
+    }
+    
+    if (!assigned) {
+      const regIndex = registrations.findIndex(r => r.id === reg.id);
+      if (regIndex !== -1) {
+        registrations[regIndex].groupId = null;
+        registrations[regIndex].updatedAt = getCurrentTime();
+      }
     }
   });
 
   writeJsonFile(REGISTRATIONS_FILE, registrations);
   
   const result = registrations.filter(r => r.activityId === req.params.id);
-  res.json({ message: '分组完成', registrations: result, groupCount: actualGroupCount });
-});
-
-app.put('/api/registrations/:id/group', (req, res) => {
-  const { groupNumber } = req.body;
-  const registrations = readJsonFile(REGISTRATIONS_FILE);
-  const index = registrations.findIndex(r => r.id === req.params.id);
-  
-  if (index === -1) {
-    return res.status(404).json({ error: '报名记录不存在' });
-  }
-
-  registrations[index].groupNumber = groupNumber;
-  registrations[index].updatedAt = getCurrentTime();
-  
-  writeJsonFile(REGISTRATIONS_FILE, registrations);
-  res.json(registrations[index]);
+  res.json({ 
+    message: '分组完成', 
+    registrations: result, 
+    groupCount: groups.length,
+    lockedCount: lockedMembers.length,
+    scatterByDepartment,
+    respectLocks
+  });
 });
 
 app.get('/api/activities/:id/export', (req, res) => {
@@ -342,6 +764,11 @@ app.get('/api/activities/:id/export', (req, res) => {
     return res.status(404).json({ error: '活动不存在' });
   }
 
+  migrateGroupData(req.params.id);
+  const groups = getGroupsByActivity(req.params.id);
+  const groupMap = {};
+  groups.forEach(g => groupMap[g.id] = g.name);
+
   const registrations = getRegistrationsByActivity(req.params.id).filter(r => r.status !== 'cancelled');
   
   const headers = ['序号', '姓名', '手机号', '邮箱', '部门', '分组', '签到状态', '签到时间', '备注'];
@@ -351,7 +778,7 @@ app.get('/api/activities/:id/export', (req, res) => {
     r.phone,
     r.email,
     r.department,
-    r.groupNumber ? `第${r.groupNumber}组` : '未分组',
+    r.groupId && groupMap[r.groupId] ? groupMap[r.groupId] : '未分组',
     r.checkedIn ? '已签到' : '未签到',
     r.checkedInAt || '',
     r.remark

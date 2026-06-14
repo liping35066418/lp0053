@@ -80,20 +80,75 @@ const api = {
     return { ok: res.ok, data: await res.json() };
   },
 
-  async autoGroup(activityId, groupCount) {
-    const res = await fetch(`${API_BASE}/activities/${activityId}/auto-group`, {
+  async getGroups(activityId) {
+    const res = await fetch(`${API_BASE}/activities/${activityId}/groups`);
+    return res.json();
+  },
+
+  async createGroup(activityId, data) {
+    const res = await fetch(`${API_BASE}/activities/${activityId}/groups`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ groupCount })
+      body: JSON.stringify(data)
     });
     return { ok: res.ok, data: await res.json() };
   },
 
-  async updateRegistrationGroup(id, groupNumber) {
+  async updateGroup(groupId, data) {
+    const res = await fetch(`${API_BASE}/groups/${groupId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async deleteGroup(groupId) {
+    const res = await fetch(`${API_BASE}/groups/${groupId}`, {
+      method: 'DELETE'
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async moveMember(registrationId, targetGroupId) {
+    const res = await fetch(`${API_BASE}/registrations/${registrationId}/move-group`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetGroupId })
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async batchMove(activityId, registrationIds, targetGroupId) {
+    const res = await fetch(`${API_BASE}/activities/${activityId}/batch-move`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ registrationIds, targetGroupId })
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async toggleLock(registrationId) {
+    const res = await fetch(`${API_BASE}/registrations/${registrationId}/toggle-lock`, {
+      method: 'PUT'
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async autoGroup(activityId, options) {
+    const res = await fetch(`${API_BASE}/activities/${activityId}/auto-group`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
+    return { ok: res.ok, data: await res.json() };
+  },
+
+  async updateRegistrationGroup(id, groupId) {
     const res = await fetch(`${API_BASE}/registrations/${id}/group`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ groupNumber })
+      body: JSON.stringify({ groupId })
     });
     return { ok: res.ok, data: await res.json() };
   },

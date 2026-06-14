@@ -13,5 +13,20 @@
     "groupCount": 4,
     "createdAt": "2026-06-13T18:45:36.014Z",
     "updatedAt": "2026-06-13T18:45:36.014Z"
+  },
+  {
+    "id": "baee18a5-6421-41af-8b21-16a564a4b02f",
+    "title": "1",
+    "description": "1",
+    "maxParticipants": 111,
+    "registrationStartTime": "2026-06-15T08:34",
+    "registrationEndTime": "2026-06-21T08:34",
+    "fee": 0,
+    "feeType": "free",
+    "location": "",
+    "activityDate": "",
+    "groupCount": 4,
+    "createdAt": "2026-06-14T00:34:39.925Z",
+    "updatedAt": "2026-06-14T00:34:39.925Z"
   }
 ]

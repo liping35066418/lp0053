@@ -1,6 +1,9 @@
 let editingActivityId = null;
 let editingRegistrationId = null;
 let currentActivities = [];
+let selectedMemberIds = new Set();
+let currentGroupsData = null;
+let currentGroupIdToName = {};
 
 async function initAdmin() {
   await loadStats();
@@ -203,7 +206,14 @@ async function loadRegistrations() {
   }
   
   try {
-    const registrations = await api.getRegistrations(activityId);
+    const [registrations, groupsData] = await Promise.all([
+      api.getRegistrations(activityId),
+      api.getGroups(activityId)
+    ]);
+    
+    const groupIdToName = {};
+    groupsData.groups.forEach(g => groupIdToName[g.id] = g.name);
+    
     const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
     
     if (activeRegistrations.length === 0) {
@@ -211,22 +221,25 @@ async function loadRegistrations() {
       return;
     }
     
-    tbody.innerHTML = activeRegistrations.map(reg => `
-      <tr>
-        <td>${escapeHtml(reg.name)}</td>
-        <td>${reg.phone}</td>
-        <td>${escapeHtml(reg.department || '-')}</td>
-        <td>${reg.groupNumber ? `第${reg.groupNumber}组` : '未分组'}</td>
-        <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
-        <td style="font-size: 12px; color: #999;">${formatDateTime(reg.createdAt)}</td>
-        <td>
-          <div class="action-buttons">
-            <button class="btn btn-sm btn-secondary" onclick="editRegistration('${reg.id}')">编辑</button>
-            <button class="btn btn-sm btn-danger" onclick="cancelRegistration('${reg.id}')">取消</button>
-          </div>
-        </td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = activeRegistrations.map(reg => {
+      const groupName = reg.groupId && groupIdToName[reg.groupId] ? groupIdToName[reg.groupId] : '未分组';
+      return `
+        <tr>
+          <td>${escapeHtml(reg.name)}</td>
+          <td>${reg.phone}</td>
+          <td>${escapeHtml(reg.department || '-')}</td>
+          <td>${escapeHtml(groupName)}${reg.groupLocked ? ' 🔒' : ''}</td>
+          <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
+          <td style="font-size: 12px; color: #999;">${formatDateTime(reg.createdAt)}</td>
+          <td>
+            <div class="action-buttons">
+              <button class="btn btn-sm btn-secondary" onclick="editRegistration('${reg.id}')">编辑</button>
+              <button class="btn btn-sm btn-danger" onclick="cancelRegistration('${reg.id}')">取消</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
   } catch (err) {
     tbody.innerHTML = '<tr><td colspan="7" class="empty-state">加载失败</td></tr>';
   }
@@ -236,7 +249,11 @@ async function editRegistration(id) {
   editingRegistrationId = id;
   
   try {
-    const registrations = await api.getRegistrations(document.getElementById('activitySelect').value);
+    const activityId = document.getElementById('activitySelect').value;
+    const [registrations, groupsData] = await Promise.all([
+      api.getRegistrations(activityId),
+      api.getGroups(activityId)
+    ]);
     const reg = registrations.find(r => r.id === id);
     
     if (!reg) {
@@ -244,12 +261,20 @@ async function editRegistration(id) {
       return;
     }
     
+    const groupSelect = document.getElementById('editRegGroupSelect');
+    let options = '<option value="">未分组</option>';
+    groupsData.groups.forEach(g => {
+      const selected = reg.groupId === g.id ? 'selected' : '';
+      options += `<option value="${g.id}" ${selected}>${escapeHtml(g.name)}</option>`;
+    });
+    groupSelect.innerHTML = options;
+    
     const form = document.getElementById('editRegistrationForm');
     form.name.value = reg.name;
     form.phone.value = reg.phone;
     form.email.value = reg.email || '';
     form.department.value = reg.department || '';
-    form.groupNumber.value = reg.groupNumber || '';
+    form.groupId.value = reg.groupId || '';
     form.remark.value = reg.remark || '';
     
     document.getElementById('editRegistrationModal').classList.add('active');
@@ -268,10 +293,9 @@ async function saveRegistration() {
   const formData = new FormData(form);
   const data = Object.fromEntries(formData.entries());
   
-  if (data.groupNumber) {
-    data.groupNumber = parseInt(data.groupNumber);
+  if (data.groupId) {
   } else {
-    delete data.groupNumber;
+    data.groupId = null;
   }
   
   try {
@@ -331,7 +355,14 @@ async function loadCheckinList() {
   }
   
   try {
-    const registrations = await api.getRegistrations(activityId);
+    const [registrations, groupsData] = await Promise.all([
+      api.getRegistrations(activityId),
+      api.getGroups(activityId)
+    ]);
+    
+    const groupIdToName = {};
+    groupsData.groups.forEach(g => groupIdToName[g.id] = g.name);
+    
     const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
     const checkedInCount = activeRegistrations.filter(r => r.checkedIn).length;
     
@@ -342,22 +373,25 @@ async function loadCheckinList() {
       return;
     }
     
-    tbody.innerHTML = activeRegistrations.map(reg => `
-      <tr>
-        <td>${escapeHtml(reg.name)}</td>
-        <td>${reg.phone}</td>
-        <td>${escapeHtml(reg.department || '-')}</td>
-        <td>${reg.groupNumber ? `第${reg.groupNumber}组` : '未分组'}</td>
-        <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
-        <td style="font-size: 12px; color: #999;">${reg.checkedInAt ? formatDateTime(reg.checkedInAt) : '-'}</td>
-        <td>
-          ${reg.checkedIn 
-            ? `<button class="btn btn-sm btn-secondary" onclick="doCheckOut('${reg.id}')">取消签到</button>`
-            : `<button class="btn btn-sm btn-success" onclick="doCheckIn('${reg.id}')">签到</button>`
-          }
-        </td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = activeRegistrations.map(reg => {
+      const groupName = reg.groupId && groupIdToName[reg.groupId] ? groupIdToName[reg.groupId] : '未分组';
+      return `
+        <tr>
+          <td>${escapeHtml(reg.name)}</td>
+          <td>${reg.phone}</td>
+          <td>${escapeHtml(reg.department || '-')}</td>
+          <td>${escapeHtml(groupName)}</td>
+          <td><span class="status-badge ${reg.checkedIn ? 'status-open' : 'status-upcoming'}">${reg.checkedIn ? '已签到' : '未签到'}</span></td>
+          <td style="font-size: 12px; color: #999;">${reg.checkedInAt ? formatDateTime(reg.checkedInAt) : '-'}</td>
+          <td>
+            ${reg.checkedIn 
+              ? `<button class="btn btn-sm btn-secondary" onclick="doCheckOut('${reg.id}')">取消签到</button>`
+              : `<button class="btn btn-sm btn-success" onclick="doCheckIn('${reg.id}')">签到</button>`
+            }
+          </td>
+        </tr>
+      `;
+    }).join('');
   } catch (err) {
     tbody.innerHTML = '<tr><td colspan="7" class="empty-state">加载失败</td></tr>';
   }
@@ -391,105 +425,512 @@ async function doCheckOut(id) {
   }
 }
 
-document.getElementById('groupActivitySelect')?.addEventListener('change', loadGroups);
+document.getElementById('groupActivitySelect')?.addEventListener('change', () => {
+  selectedMemberIds.clear();
+  loadGroups();
+});
 
 async function loadGroups() {
   const activityId = document.getElementById('groupActivitySelect').value;
   const container = document.getElementById('groupsContainer');
   
+  const batchBtns = ['batchMoveBtn', 'batchUngroupBtn', 'selectAllBtn', 'clearSelectionBtn'];
+  batchBtns.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = activityId ? 'inline-block' : 'none';
+  });
+  
+  document.getElementById('batchActionBar').style.display = 'none';
+  
   if (!activityId) {
     container.innerHTML = '<div class="loading">请先选择活动</div>';
+    currentGroupsData = null;
+    currentGroupIdToName = {};
     return;
   }
   
   try {
-    const registrations = await api.getRegistrations(activityId);
-    const activeRegistrations = registrations.filter(r => r.status !== 'cancelled');
+    const data = await api.getGroups(activityId);
+    currentGroupsData = data;
+    
+    currentGroupIdToName = {};
+    data.groups.forEach(g => currentGroupIdToName[g.id] = g.name);
+    
     const activity = currentActivities.find(a => a.id === activityId);
-    const groupCount = activity?.groupCount || 4;
-    
-    const groups = {};
-    const ungrouped = [];
-    
-    activeRegistrations.forEach(reg => {
-      if (reg.groupNumber) {
-        if (!groups[reg.groupNumber]) {
-          groups[reg.groupNumber] = [];
-        }
-        groups[reg.groupNumber].push(reg);
-      } else {
-        ungrouped.push(reg);
-      }
-    });
+    if (activity) {
+      document.getElementById('autoGroupCount').value = activity.groupCount || 4;
+    }
     
     let html = '';
     
-    if (ungrouped.length > 0) {
-      html += `
-        <div class="ungrouped-section">
-          <div class="ungrouped-title">未分组 (${ungrouped.length}人)</div>
-          <div class="registrant-list">
-            ${ungrouped.map(reg => `
-              <span class="registrant-tag ${reg.checkedIn ? 'checked-in' : ''}" title="${reg.phone}">
-                ${escapeHtml(reg.name)}${reg.checkedIn ? ' ✓' : ''}
-              </span>
-            `).join('')}
-          </div>
-        </div>
-      `;
+    if (data.ungrouped && data.ungrouped.length > 0) {
+      html += renderGroupSection({
+        id: 'ungrouped',
+        name: '未分组',
+        memberCount: data.ungroupedCount,
+        members: data.ungrouped,
+        isUngrouped: true
+      });
     }
     
-    const sortedGroups = Object.keys(groups).sort((a, b) => a - b);
-    
-    if (sortedGroups.length === 0 && ungrouped.length === 0) {
+    if (data.groups.length === 0 && data.ungroupedCount === 0) {
       html = '<div class="empty-state">暂无报名人员</div>';
     } else {
-      sortedGroups.forEach(groupNum => {
-        const groupMembers = groups[groupNum];
-        html += `
-          <div class="group-section">
-            <div class="group-title">
-              <span class="group-badge">第${groupNum}组</span>
-              <span style="font-size: 14px; color: #999; font-weight: normal;">${groupMembers.length}人</span>
-            </div>
-            <div class="registrant-list">
-              ${groupMembers.map(reg => `
-                <span class="registrant-tag ${reg.checkedIn ? 'checked-in' : ''}" title="${reg.phone}">
-                  ${escapeHtml(reg.name)}${reg.checkedIn ? ' ✓' : ''}
-                </span>
-              `).join('')}
-            </div>
-          </div>
-        `;
+      data.groups.forEach(group => {
+        html += renderGroupSection({
+          ...group,
+          isUngrouped: false
+        });
       });
     }
     
     container.innerHTML = html;
+    updateSelectionUI();
+    
+    data.groups.forEach(group => {
+      group.members?.forEach(m => {
+        if (m.groupLocked) {
+          const checkbox = document.getElementById(`check-${m.id}`);
+          if (checkbox) checkbox.disabled = true;
+        }
+      });
+    });
   } catch (err) {
+    console.error(err);
     container.innerHTML = '<div class="empty-state">加载失败</div>';
   }
 }
 
-async function autoGroup() {
-  const activityId = document.getElementById('groupActivitySelect').value;
-  const groupCount = parseInt(document.getElementById('groupCount').value) || 4;
+function renderGroupSection(group) {
+  const maxDisplay = group.maxMembers ? `/${group.maxMembers}` : '';
+  const isOver = group.maxMembers && group.memberCount > group.maxMembers;
   
+  let headerActions = '';
+  if (!group.isUngrouped) {
+    headerActions = `
+      <div style="display: flex; gap: 6px; align-items: center;">
+        <button class="btn btn-xs btn-secondary" onclick="openEditGroupModal('${group.id}')" title="编辑">✏️</button>
+        <button class="btn btn-xs btn-danger" onclick="deleteGroup('${group.id}')" title="删除">🗑️</button>
+      </div>
+    `;
+  }
+  
+  const memberTags = group.members?.map(reg => {
+    const isChecked = selectedMemberIds.has(reg.id);
+    const isLocked = reg.groupLocked;
+    const lockIcon = isLocked ? '🔒' : '';
+    const deptInfo = reg.department ? ` (${escapeHtml(reg.department)})` : '';
+    
+    return `
+      <label class="registrant-tag ${reg.checkedIn ? 'checked-in' : ''} ${isLocked ? 'locked' : ''} ${isChecked ? 'selected' : ''}" 
+             title="${reg.phone}${deptInfo}${isLocked ? ' - 已锁定' : ''}">
+        <input type="checkbox" 
+               id="check-${reg.id}" 
+               ${isChecked ? 'checked' : ''} 
+               ${isLocked ? 'disabled' : ''}
+               onchange="toggleMemberSelection('${reg.id}', this.checked)">
+        <span>${lockIcon}${escapeHtml(reg.name)}${reg.checkedIn ? ' ✓' : ''}</span>
+        <div class="tag-actions">
+          ${!isLocked ? `
+            <button type="button" class="tag-action-btn" onclick="event.stopPropagation(); openMoveMemberModal('${reg.id}', '${escapeHtml(reg.name)}')" title="移动">↔️</button>
+            <button type="button" class="tag-action-btn" onclick="event.stopPropagation(); toggleMemberLock('${reg.id}')" title="锁定">🔒</button>
+          ` : `
+            <button type="button" class="tag-action-btn" onclick="event.stopPropagation(); toggleMemberLock('${reg.id}')" title="解锁">🔓</button>
+          `}
+        </div>
+      </label>
+    `;
+  }).join('') || '';
+  
+  return `
+    <div class="group-section" data-group-id="${group.id}">
+      <div class="group-title">
+        <span class="group-badge ${isOver ? 'over-capacity' : ''}">${escapeHtml(group.name)}</span>
+        <span style="font-size: 14px; color: ${isOver ? '#d9534f' : '#999'}; font-weight: normal;">
+          ${group.memberCount}${maxDisplay}人
+        </span>
+        ${headerActions}
+      </div>
+      <div class="registrant-list">
+        ${memberTags || '<span style="color: #bbb; font-size: 13px;">（空组）</span>'}
+      </div>
+    </div>
+  `;
+}
+
+function toggleMemberSelection(regId, checked) {
+  if (checked) {
+    selectedMemberIds.add(regId);
+  } else {
+    selectedMemberIds.delete(regId);
+  }
+  updateSelectionUI();
+}
+
+function updateSelectionUI() {
+  const count = selectedMemberIds.size;
+  const actionBar = document.getElementById('batchActionBar');
+  const selectionCount = document.getElementById('selectionCount');
+  
+  if (count > 0) {
+    actionBar.style.display = 'block';
+    selectionCount.textContent = `已选择 ${count} 人`;
+  } else {
+    actionBar.style.display = 'none';
+  }
+}
+
+function toggleSelectAll() {
+  if (!currentGroupsData) return;
+  
+  const allMembers = [
+    ...(currentGroupsData.ungrouped || []),
+    ...currentGroupsData.groups.flatMap(g => g.members || [])
+  ].filter(m => !m.groupLocked);
+  
+  const allSelected = allMembers.every(m => selectedMemberIds.has(m.id));
+  
+  if (allSelected) {
+    allMembers.forEach(m => {
+      selectedMemberIds.delete(m.id);
+      const checkbox = document.getElementById(`check-${m.id}`);
+      if (checkbox) checkbox.checked = false;
+    });
+  } else {
+    allMembers.forEach(m => {
+      selectedMemberIds.add(m.id);
+      const checkbox = document.getElementById(`check-${m.id}`);
+      if (checkbox) checkbox.checked = true;
+    });
+  }
+  
+  updateSelectionUI();
+}
+
+function clearSelection() {
+  selectedMemberIds.clear();
+  document.querySelectorAll('.registrant-tag input[type="checkbox"]').forEach(cb => {
+    if (!cb.disabled) cb.checked = false;
+  });
+  updateSelectionUI();
+}
+
+function openCreateGroupModal() {
+  const activityId = document.getElementById('groupActivitySelect').value;
+  if (!activityId) {
+    alert('请先选择活动');
+    return;
+  }
+  document.getElementById('createGroupForm').reset();
+  document.getElementById('createGroupAlertBox').style.display = 'none';
+  document.getElementById('createGroupModal').classList.add('active');
+}
+
+function closeCreateGroupModal() {
+  document.getElementById('createGroupModal').classList.remove('active');
+}
+
+async function createGroup() {
+  const activityId = document.getElementById('groupActivitySelect').value;
+  const form = document.getElementById('createGroupForm');
+  const formData = new FormData(form);
+  const data = Object.fromEntries(formData.entries());
+  
+  const alertBox = document.getElementById('createGroupAlertBox');
+  
+  try {
+    const result = await api.createGroup(activityId, data);
+    if (result.ok) {
+      alertBox.className = 'alert alert-success';
+      alertBox.textContent = '创建成功！';
+      alertBox.style.display = 'block';
+      setTimeout(() => {
+        closeCreateGroupModal();
+        loadGroups();
+      }, 500);
+    } else {
+      alertBox.className = 'alert alert-error';
+      alertBox.textContent = '❌ ' + result.data.error;
+      alertBox.style.display = 'block';
+    }
+  } catch (err) {
+    alertBox.className = 'alert alert-error';
+    alertBox.textContent = '❌ 创建失败，请稍后重试';
+    alertBox.style.display = 'block';
+  }
+}
+
+function openEditGroupModal(groupId) {
+  const group = currentGroupsData?.groups?.find(g => g.id === groupId);
+  if (!group) return;
+  
+  const form = document.getElementById('editGroupForm');
+  form.groupId.value = group.id;
+  form.name.value = group.name;
+  form.maxMembers.value = group.maxMembers || 0;
+  
+  document.getElementById('editGroupAlertBox').style.display = 'none';
+  document.getElementById('editGroupModal').classList.add('active');
+}
+
+function closeEditGroupModal() {
+  document.getElementById('editGroupModal').classList.remove('active');
+}
+
+async function saveGroupEdit() {
+  const form = document.getElementById('editGroupForm');
+  const formData = new FormData(form);
+  const data = Object.fromEntries(formData.entries());
+  const groupId = data.groupId;
+  delete data.groupId;
+  
+  const alertBox = document.getElementById('editGroupAlertBox');
+  
+  try {
+    const result = await api.updateGroup(groupId, data);
+    if (result.ok) {
+      alertBox.className = 'alert alert-success';
+      alertBox.textContent = '保存成功！';
+      alertBox.style.display = 'block';
+      setTimeout(() => {
+        closeEditGroupModal();
+        loadGroups();
+        loadRegistrations();
+        loadCheckinList();
+      }, 500);
+    } else {
+      alertBox.className = 'alert alert-error';
+      alertBox.textContent = '❌ ' + result.data.error;
+      alertBox.style.display = 'block';
+    }
+  } catch (err) {
+    alertBox.className = 'alert alert-error';
+    alertBox.textContent = '❌ 保存失败，请稍后重试';
+    alertBox.style.display = 'block';
+  }
+}
+
+async function deleteGroup(groupId) {
+  const group = currentGroupsData?.groups?.find(g => g.id === groupId);
+  if (!group) return;
+  
+  if (group.memberCount > 0) {
+    alert('只能删除空组，请先移出所有成员');
+    return;
+  }
+  
+  if (!confirm(`确定要删除分组「${group.name}」吗？`)) {
+    return;
+  }
+  
+  try {
+    const result = await api.deleteGroup(groupId);
+    if (result.ok) {
+      loadGroups();
+    } else {
+      alert('删除失败: ' + result.data.error);
+    }
+  } catch (err) {
+    alert('删除失败');
+  }
+}
+
+function openMoveMemberModal(regId, name) {
+  document.getElementById('moveMemberId').value = regId;
+  document.getElementById('moveMemberName').textContent = name;
+  document.getElementById('moveMemberAlertBox').style.display = 'none';
+  
+  const select = document.getElementById('moveTargetGroupSelect');
+  populateGroupSelect(select, true);
+  
+  document.getElementById('moveMemberModal').classList.add('active');
+}
+
+function closeMoveMemberModal() {
+  document.getElementById('moveMemberModal').classList.remove('active');
+}
+
+function populateGroupSelect(select, includeUngrouped = true) {
+  const groups = currentGroupsData?.groups || [];
+  let options = includeUngrouped ? '<option value="">未分组</option>' : '';
+  
+  groups.forEach(g => {
+    const capacity = g.maxMembers ? ` (${g.memberCount}/${g.maxMembers})` : ` (${g.memberCount})`;
+    options += `<option value="${g.id}">${escapeHtml(g.name)}${capacity}</option>`;
+  });
+  
+  select.innerHTML = options;
+}
+
+async function confirmMoveMember() {
+  const regId = document.getElementById('moveMemberId').value;
+  const targetGroupId = document.getElementById('moveTargetGroupSelect').value || null;
+  const alertBox = document.getElementById('moveMemberAlertBox');
+  
+  try {
+    const result = await api.moveMember(regId, targetGroupId);
+    if (result.ok) {
+      closeMoveMemberModal();
+      loadGroups();
+      loadRegistrations();
+      loadCheckinList();
+    } else {
+      alertBox.className = 'alert alert-error';
+      alertBox.textContent = '❌ ' + result.data.error;
+      alertBox.style.display = 'block';
+    }
+  } catch (err) {
+    alertBox.className = 'alert alert-error';
+    alertBox.textContent = '❌ 移动失败，请稍后重试';
+    alertBox.style.display = 'block';
+  }
+}
+
+function openBatchMoveModal() {
+  if (selectedMemberIds.size === 0) {
+    alert('请先选择要移动的人员');
+    return;
+  }
+  
+  document.getElementById('batchMoveCount').textContent = selectedMemberIds.size;
+  document.getElementById('batchMoveAlertBox').style.display = 'none';
+  
+  const select = document.getElementById('batchMoveTargetSelect');
+  populateGroupSelect(select, true);
+  
+  document.getElementById('batchMoveModal').classList.add('active');
+}
+
+function closeBatchMoveModal() {
+  document.getElementById('batchMoveModal').classList.remove('active');
+}
+
+async function confirmBatchMove() {
+  const activityId = document.getElementById('groupActivitySelect').value;
+  const targetGroupId = document.getElementById('batchMoveTargetSelect').value || null;
+  const alertBox = document.getElementById('batchMoveAlertBox');
+  
+  try {
+    const result = await api.batchMove(activityId, Array.from(selectedMemberIds), targetGroupId);
+    if (result.ok) {
+      closeBatchMoveModal();
+      selectedMemberIds.clear();
+      loadGroups();
+      loadRegistrations();
+      loadCheckinList();
+    } else {
+      alertBox.className = 'alert alert-error';
+      alertBox.textContent = '❌ ' + result.data.error;
+      alertBox.style.display = 'block';
+    }
+  } catch (err) {
+    alertBox.className = 'alert alert-error';
+    alertBox.textContent = '❌ 移动失败，请稍后重试';
+    alertBox.style.display = 'block';
+  }
+}
+
+async function batchUngroup() {
+  if (selectedMemberIds.size === 0) {
+    alert('请先选择要移出的人员');
+    return;
+  }
+  
+  if (!confirm(`确定要将选中的 ${selectedMemberIds.size} 人移回未分组吗？`)) {
+    return;
+  }
+  
+  const activityId = document.getElementById('groupActivitySelect').value;
+  
+  try {
+    const result = await api.batchMove(activityId, Array.from(selectedMemberIds), null);
+    if (result.ok) {
+      selectedMemberIds.clear();
+      loadGroups();
+      loadRegistrations();
+      loadCheckinList();
+    } else {
+      alert('操作失败: ' + result.data.error);
+    }
+  } catch (err) {
+    alert('操作失败');
+  }
+}
+
+async function toggleMemberLock(regId) {
+  try {
+    const result = await api.toggleLock(regId);
+    if (result.ok) {
+      loadGroups();
+    } else {
+      alert('操作失败: ' + result.data.error);
+    }
+  } catch (err) {
+    alert('操作失败');
+  }
+}
+
+function openAutoGroupModal() {
+  const activityId = document.getElementById('groupActivitySelect').value;
   if (!activityId) {
     alert('请先选择活动');
     return;
   }
   
+  const activity = currentActivities.find(a => a.id === activityId);
+  if (activity) {
+    document.getElementById('autoGroupCount').value = activity.groupCount || 4;
+  }
+  
+  document.getElementById('autoGroupAlertBox').style.display = 'none';
+  document.getElementById('autoGroupModal').classList.add('active');
+}
+
+function closeAutoGroupModal() {
+  document.getElementById('autoGroupModal').classList.remove('active');
+}
+
+async function executeAutoGroup() {
+  const activityId = document.getElementById('groupActivitySelect').value;
+  const groupCount = parseInt(document.getElementById('autoGroupCount').value) || 4;
+  const scatterByDepartment = document.getElementById('scatterByDept').checked;
+  const respectLocks = document.getElementById('respectLocks').checked;
+  
+  const alertBox = document.getElementById('autoGroupAlertBox');
+  
+  if (!confirm(`确定要重新自动分组吗？${respectLocks ? '已锁定的成员将保持原位。' : ''}`)) {
+    return;
+  }
+  
   try {
-    const result = await api.autoGroup(activityId, groupCount);
+    const result = await api.autoGroup(activityId, { 
+      groupCount, 
+      scatterByDepartment, 
+      respectLocks 
+    });
     if (result.ok) {
-      alert('分组完成！');
-      loadGroups();
-      loadRegistrations();
+      alertBox.className = 'alert alert-success';
+      let msg = '分组完成！';
+      if (result.data.lockedCount > 0) {
+        msg += ` ${result.data.lockedCount} 名已锁定成员保持原位。`;
+      }
+      alertBox.textContent = msg;
+      alertBox.style.display = 'block';
+      setTimeout(() => {
+        closeAutoGroupModal();
+        loadGroups();
+        loadRegistrations();
+        loadCheckinList();
+      }, 800);
     } else {
-      alert('分组失败: ' + result.data.error);
+      alertBox.className = 'alert alert-error';
+      alertBox.textContent = '❌ ' + result.data.error;
+      alertBox.style.display = 'block';
     }
   } catch (err) {
-    alert('分组失败');
+    alertBox.className = 'alert alert-error';
+    alertBox.textContent = '❌ 分组失败，请稍后重试';
+    alertBox.style.display = 'block';
   }
 }
 
@@ -530,4 +971,24 @@ document.getElementById('activityModal').addEventListener('click', (e) => {
 
 document.getElementById('editRegistrationModal').addEventListener('click', (e) => {
   if (e.target.id === 'editRegistrationModal') closeEditRegistrationModal();
+});
+
+document.getElementById('createGroupModal').addEventListener('click', (e) => {
+  if (e.target.id === 'createGroupModal') closeCreateGroupModal();
+});
+
+document.getElementById('editGroupModal').addEventListener('click', (e) => {
+  if (e.target.id === 'editGroupModal') closeEditGroupModal();
+});
+
+document.getElementById('autoGroupModal').addEventListener('click', (e) => {
+  if (e.target.id === 'autoGroupModal') closeAutoGroupModal();
+});
+
+document.getElementById('moveMemberModal').addEventListener('click', (e) => {
+  if (e.target.id === 'moveMemberModal') closeMoveMemberModal();
+});
+
+document.getElementById('batchMoveModal').addEventListener('click', (e) => {
+  if (e.target.id === 'batchMoveModal') closeBatchMoveModal();
 });

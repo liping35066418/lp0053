@@ -117,12 +117,19 @@
     </div>
 
     <div id="groups" class="tab-content">
-      <div style="margin-bottom: 16px; display: flex; gap: 12px; align-items: center;">
+      <div style="margin-bottom: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
         <select id="groupActivitySelect" style="padding: 8px 12px; border-radius: 6px; border: 1px solid #ddd;">
           <option value="">选择活动</option>
         </select>
-        <input type="number" id="groupCount" placeholder="组数" min="1" value="4" style="width: 100px; padding: 8px 12px; border-radius: 6px; border: 1px solid #ddd;">
-        <button class="btn btn-primary" onclick="autoGroup()">自动分组</button>
+        <button class="btn btn-primary" onclick="openCreateGroupModal()">+ 新建空组</button>
+        <button class="btn btn-secondary" onclick="openAutoGroupModal()">自动分组</button>
+        <button class="btn btn-danger" id="batchMoveBtn" onclick="openBatchMoveModal()" style="display: none;">批量移动所选</button>
+        <button class="btn btn-secondary" id="batchUngroupBtn" onclick="batchUngroup()" style="display: none;">移回未分组</button>
+        <button class="btn btn-secondary" id="selectAllBtn" onclick="toggleSelectAll()" style="display: none;">全选</button>
+        <button class="btn btn-secondary" id="clearSelectionBtn" onclick="clearSelection()" style="display: none;">取消选择</button>
+      </div>
+      <div id="batchActionBar" style="display: none; margin-bottom: 12px; padding: 10px 14px; background: #f0f7ff; border-radius: 6px; border: 1px solid #b3d9ff;">
+        <span id="selectionCount" style="font-weight: 600; color: #0066cc;">已选择 0 人</span>
       </div>
       <div id="groupsContainer">
         <div class="loading">请先选择活动</div>
@@ -229,7 +236,9 @@
           </div>
           <div class="form-group">
             <label>分组</label>
-            <input type="number" name="groupNumber" min="1">
+            <select name="groupId" id="editRegGroupSelect">
+              <option value="">未分组</option>
+            </select>
           </div>
           <div class="form-group">
             <label>备注</label>
@@ -240,6 +249,140 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeEditRegistrationModal()">取消</button>
         <button class="btn btn-primary" onclick="saveRegistration()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="createGroupModal" class="modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3>新建空组</h3>
+        <button class="close-btn" onclick="closeCreateGroupModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="createGroupAlertBox" style="display: none;"></div>
+        <form id="createGroupForm">
+          <div class="form-group">
+            <label>组名 *</label>
+            <input type="text" name="name" required placeholder="例如：红队、后勤组" maxlength="20">
+          </div>
+          <div class="form-group">
+            <label>人数上限</label>
+            <input type="number" name="maxMembers" min="0" value="0" placeholder="0 表示不限制">
+            <small style="color: #999;">设置为 0 表示不限制人数</small>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeCreateGroupModal()">取消</button>
+        <button class="btn btn-primary" onclick="createGroup()">创建</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="editGroupModal" class="modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3>编辑分组</h3>
+        <button class="close-btn" onclick="closeEditGroupModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="editGroupAlertBox" style="display: none;"></div>
+        <form id="editGroupForm">
+          <input type="hidden" name="groupId">
+          <div class="form-group">
+            <label>组名 *</label>
+            <input type="text" name="name" required placeholder="例如：红队、后勤组" maxlength="20">
+          </div>
+          <div class="form-group">
+            <label>人数上限</label>
+            <input type="number" name="maxMembers" min="0" placeholder="0 表示不限制">
+            <small style="color: #999;">设置为 0 表示不限制人数</small>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeEditGroupModal()">取消</button>
+        <button class="btn btn-primary" onclick="saveGroupEdit()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="autoGroupModal" class="modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3>自动分组设置</h3>
+        <button class="close-btn" onclick="closeAutoGroupModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="autoGroupAlertBox" style="display: none;"></div>
+        <div class="form-group">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="scatterByDept" checked>
+            <span><strong>按部门尽量打散</strong></span>
+          </label>
+          <small style="color: #666; margin-left: 28px; display: block;">同一部门的人尽量分配到不同组</small>
+        </div>
+        <div class="form-group">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="respectLocks" checked>
+            <span><strong>锁定保护</strong></span>
+          </label>
+          <small style="color: #666; margin-left: 28px; display: block;">已手动锁定的成员不被重新分配</small>
+        </div>
+        <div class="form-group">
+          <label>分组数量</label>
+          <input type="number" id="autoGroupCount" min="1" value="4" placeholder="默认分组数">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeAutoGroupModal()">取消</button>
+        <button class="btn btn-primary" onclick="executeAutoGroup()">开始自动分组</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="moveMemberModal" class="modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3>移动成员</h3>
+        <button class="close-btn" onclick="closeMoveMemberModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="moveMemberAlertBox" style="display: none;"></div>
+        <input type="hidden" id="moveMemberId">
+        <p style="margin-bottom: 12px;">将 <strong id="moveMemberName"></strong> 移动到：</p>
+        <div class="form-group">
+          <select id="moveTargetGroupSelect" style="width: 100%;">
+            <option value="">未分组</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeMoveMemberModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmMoveMember()">确定移动</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="batchMoveModal" class="modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3>批量移动</h3>
+        <button class="close-btn" onclick="closeBatchMoveModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="batchMoveAlertBox" style="display: none;"></div>
+        <p style="margin-bottom: 12px;">将已选中的 <strong id="batchMoveCount">0</strong> 人移动到：</p>
+        <div class="form-group">
+          <select id="batchMoveTargetSelect" style="width: 100%;">
+            <option value="">未分组</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeBatchMoveModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmBatchMove()">确定移动</button>
       </div>
     </div>
   </div>

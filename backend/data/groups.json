@@ -1,0 +1,47 @@
+[
+  {
+    "id": "6197ead8-4552-4694-8641-13fda231eb58",
+    "activityId": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "name": "第1组",
+    "maxMembers": 0,
+    "sortOrder": 1,
+    "createdAt": "2026-06-14T01:16:25.784Z",
+    "updatedAt": "2026-06-14T01:16:25.784Z"
+  },
+  {
+    "id": "d2eadfeb-b401-4dbe-bdbd-f2ed7b37bdd5",
+    "activityId": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "name": "第3我饿问问",
+    "maxMembers": 0,
+    "sortOrder": 3,
+    "createdAt": "2026-06-14T01:16:25.784Z",
+    "updatedAt": "2026-06-14T01:41:45.881Z"
+  },
+  {
+    "id": "af5b9b4d-af18-4125-b4bd-0ca4c1a3ffa0",
+    "activityId": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "name": "第4组",
+    "maxMembers": 0,
+    "sortOrder": 4,
+    "createdAt": "2026-06-14T01:16:25.784Z",
+    "updatedAt": "2026-06-14T01:16:25.784Z"
+  },
+  {
+    "id": "7e9dc159-aeed-49d9-8b04-1e672b705051",
+    "activityId": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "name": "红队",
+    "maxMembers": 2,
+    "sortOrder": 5,
+    "createdAt": "2026-06-14T01:16:59.064Z",
+    "updatedAt": "2026-06-14T01:17:10.867Z"
+  },
+  {
+    "id": "cb412131-cd18-445c-9863-17b453660825",
+    "activityId": "3404bd6b-fc99-481c-8deb-4e080614bb0f",
+    "name": "后勤组",
+    "maxMembers": 0,
+    "sortOrder": 6,
+    "createdAt": "2026-06-14T01:22:48.711Z",
+    "updatedAt": "2026-06-14T01:22:48.711Z"
+  }
+]
